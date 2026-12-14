@@ -1,0 +1,24 @@
+# Arduino build outputs
+build/
+*.bin
+*.elf
+*.map
+*.hex
+*.d
+*.o
+*.a
+*.tmp
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python
+__pycache__/
+*.pyc
+
+# Logs
+*.log
