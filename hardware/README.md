@@ -2,20 +2,35 @@
 
 ![套件实物](kit_photo.jpg)
 
-## 当前接线（OLED）
+实际显示模块：
 
-> 接线前先拔掉 USB-C。只接 OLED，麦克风与功放先不要接。
+![GMT130-V1.0](tft_gmt130.jpg)
 
-| OLED 引脚 | ESP32-S3 |
+## 当前显示模块：GMT130-V1.0 TFT
+
+- 1.3 英寸 IPS TFT，240×240，ST7789 驱动
+- 7 针 SPI 接口：GND、VCC、SCK、SDA、RES、DC、BLK
+- 模块没有 CS 引脚，CS 在板内固定接地
+- VCC 使用 **3.3V**，不要接 5V
+
+## 当前接线（TFT）
+
+> 接线前先拔掉 USB-C。只接 TFT，麦克风与功放先不要接。
+
+| TFT 引脚 | ESP32-S3 |
 |---|---|
 | GND | GND |
 | VCC | **3V3** |
-| SDA | **GPIO8** |
-| SCL | **GPIO9** |
+| SCK | **GPIO12** |
+| SDA（MOSI） | **GPIO11** |
+| RES | **GPIO9** |
+| DC | **GPIO8** |
+| BLK | **3V3**（背光常亮） |
 
-- 以 OLED 模块上的丝印为准，不要按针脚位置猜。
-- OLED 模块常见 I2C 地址为 `0x3C`，少数为 `0x3D`；测试代码会依次尝试。
-- 不要使用经典 ESP32 的 GPIO21 / GPIO22。
+- CS 不接；代码中使用 `TFT_CS = -1`。
+- SPI 使用 ESP32-S3 默认硬件 SPI：SCK=GPIO12，MOSI=GPIO11，MISO 不接。
+- 如果屏幕黑屏但串口正常，先确认 VCC=3.3V、GND、RES/DC 与 SCK/SDA 没有接错。
+- 如果背光不亮，确认 BLK 已接 3.3V（或接一个输出高电平的 GPIO）。
 
 ## 后续引脚规划（待接线验证）
 
@@ -31,7 +46,7 @@
 
 ## 供电注意
 
-- OLED、MAX9814 使用 3.3V；MAX98357A 使用 5V，扬声器接功放的扬声器输出端。
+- TFT、MAX9814 使用 3.3V；MAX98357A 使用 5V，扬声器接功放的扬声器输出端。
 - 所有模块共地。
 - 功放峰值电流较大，建议在 5V 电源入口并联 1000 µF 电解电容，并让功放电源走线尽量短。
 - 不要把 5V 直接接到 ESP32-S3 的 GPIO 或 3V3 引脚。
