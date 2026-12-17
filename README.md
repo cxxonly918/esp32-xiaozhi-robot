@@ -1,178 +1,188 @@
-# 小智 · 基于 ESP32-S3 的 AI 语音机器人
+# 小智 · ESP32-S3 AI 语音机器人
 
-> 硬件点亮、音频链路、云端对话、表情交互的完整项目，按 6 个里程碑逐步实现。
+一个可运行的桌面 AI 语音机器人：ESP32-S3 负责麦克风、TFT 表情与按键，Windows 电脑负责本地语音识别、DeepSeek 对话、中文 TTS 与电脑扬声器播放；ESP8266 NodeMCU 作为 DHT11 温湿度和光敏电阻采集节点。
 
-**当前状态：M1 已完成，M2 进行中。**
+## 当前功能
 
-- M1 板级点亮：Arduino IDE + ESP32 core 4.0.0-cn + ESP32-S3 串口 / Wi-Fi 扫描测试通过
-- M2 显示与音频：TFT 显示测试固件已准备；下一步验证 TFT，再接入 MAX9814 与 MAX98357A
+- BOOT 键开始一轮语音对话：`IDLE → LISTEN → THINK → SPEAK → IDLE`
+- INMP441 I2S 麦克风采集，VAD 自动断句：音量低于 1700 持续 2 秒进入 THINK；无语音 8 秒回 IDLE，单次最长 15 秒
+- 电脑端 `faster-whisper small` 本地 ASR
+- DeepSeek `deepseek-flash`（非思考模式）生成中文回复
+- Windows OneCore 中文音色 TTS（默认 `Yaoyao`，可改 `Kangkang` / `Huihui`），失败时回退 SAPI Huihui Desktop
+- 回复通过**电脑扬声器**播放；播放中再按 BOOT 可打断并回到 LISTEN
+- TFT（ST7789 240×240）显示状态表情、监听音量条与 RAW 数值
+- ESP8266 NodeMCU：DHT11 温湿度 + 光敏电阻，每 5 秒通过 HTTP 上报到电脑
+- 服务器把最新温湿度、光线读数作为上下文交给 LLM，可随问随答
+- 对话由 DeepSeek 生成；心率检测相关代码已移除
 
-## 项目简介
-
-小智是一台面向桌面陪伴与嵌入式教学的低成本 AI 语音机器人：
-
-- 主控：ESP32-S3
-- 显示：1.3 英寸 IPS TFT（GMT130-V1.0，ST7789，240×240，7 针 SPI）
-- 拾音：MAX9814 麦克风模块
-- 发声：MAX98357A I2S 功放 + 4Ω 3W 喇叭
-- 交互：按键 / 语音唤醒、云端 ASR / LLM / TTS、TFT 表情与字幕
-- 目标：完成“听到 → 理解 → 回应”的完整闭环
-
-项目最初的项目框架按经典 ESP32 + 0.96 英寸 OLED 编写；实际开发板经 esptool 确认为 **ESP32-S3**，实际显示模块为 **GMT130-V1.0 1.3 英寸 240×240 IPS TFT（ST7789，SPI）**。本 README 和 `docs/` 中的框架已按实际硬件更新；旧的 ESP32-WROOM-32、GPIO34 / GPIO21 / GPIO22 / GPIO25 / GPIO26 / GPIO27 以及 SSD1306 OLED / I2C 接线不再适用。
-
-## 硬件清单
-
-| 部件 | 型号 / 规格 | 说明 |
-|---|---|---|
-| 主控 | ESP32-S3 开发板（双 USB-C：USB + UART） | 实际主控 |
-| 显示 | GMT130-V1.0 1.3" IPS TFT，ST7789，240×240 | 7 针 SPI，3.3V，CS 内部接地 |
-| 拾音 | MAX9814 驻极体麦克风模块 | 模拟输出，3.3V 供电 |
-| 发声 | MAX98357A I2S 功放 + 4Ω 3W 喇叭 | 5V 供电，扬声器输出 |
-| 搭建 | 830 孔面包板 + 杜邦线 | 免焊接 |
-| 供电 | 5V USB / 移动电源 | 功放峰值建议加 1000 µF 电容 |
-
-套件实物照片见 [hardware/kit_photo.jpg](hardware/kit_photo.jpg)，实际显示模块照片见 [hardware/tft_gmt130.jpg](hardware/tft_gmt130.jpg)。
-
-## 引脚分配
-
-| 功能 | ESP32-S3 引脚 | 状态 |
-|---|---|---|
-| TFT SCK | GPIO12 | 方案已定，待验证 |
-| TFT SDA（MOSI） | GPIO11 | 方案已定，待验证 |
-| TFT RES | GPIO9 | 方案已定，待验证 |
-| TFT DC | GPIO8 | 方案已定，待验证 |
-| TFT BLK | 3V3 | 背光常亮；也可改接 GPIO 控制 |
-| TFT CS | 模块内部接地 | 代码中使用 `TFT_CS = -1` |
-| MAX9814 OUT | GPIO4（ADC1） | 计划中，尚未接线 |
-| MAX98357A BCLK | GPIO5 | 计划中，尚未接线 |
-| MAX98357A LRC | GPIO6 | 计划中，尚未接线 |
-| MAX98357A DIN | GPIO7 | 计划中，尚未接线 |
-| 供电 | TFT / 麦克风 3.3V；功放 5V；共地 | 接线前务必确认 |
-
-说明：
-
-- TFT 使用 ESP32-S3 默认硬件 SPI：SCK = GPIO12，MOSI = GPIO11；MISO 不接。
-- GMT130 的 7 针接口没有 CS 引脚，模块内部把 CS 固定为低电平，因此代码使用 `TFT_CS = -1`。
-- TFT 的 `BLK` 是背光控制，接 3.3V 背光常亮；低电平关闭。若后续要调光，可改接一个空闲 GPIO（如 GPIO10）并注意不要占用默认 SPI 引脚。
-- GPIO4–7 留给 MAX9814 / MAX98357A；GPIO8/9 用于 TFT 的 DC/RES，不再作为 I2C 使用。
-- 旧框架中的 GPIO34（S3 没有引出）、GPIO21/22、GPIO25/26/27 以及 SSD1306 I2C 接线不要再使用。
-
-## 开发环境
-
-| 项目 | 配置 |
-|---|---|
-| Arduino IDE | 2.3.11 |
-| ESP32 开发板支持 | 4.0.0-cn（乐鑫国内镜像） |
-| 开发板选择 | ESP32S3 Dev Module |
-| 端口 | COM5（以设备管理器实际为准） |
-| USB CDC On Boot | Enabled |
-| Partition Scheme | Huge APP (3MB No OTA/1MB SPIFFS) |
-| 串口监视器 | 115200 |
-| 依赖库 | Adafruit GFX 2.0.1、Adafruit ST7735 and ST7789 Library 1.12.0、Adafruit BusIO 1.17.4 |
-
-国内镜像索引（Arduino IDE 的 Additional boards manager URLs）：
+## 系统结构
 
 ```text
-https://git.espressif.com.cn/espressif/arduino-esp32/raw/branch/gh-pages/package_esp32_index_cn.json
+ESP32-S3：INMP441 麦克风 / TFT / BOOT
+    │  16 kHz / 16-bit / mono PCM，WebSocket :8765/ws
+    ▼
+Windows 电脑：server/server_ai.py
+    ├─ faster-whisper small（本机 ASR）
+    ├─ DeepSeek API（对话）
+    ├─ Windows OneCore TTS → 电脑默认扬声器
+    └─ 把 TTS PCM 发回 ESP32 只用于保持 SPEAK 计时和 BOOT 打断
+
+ESP8266 NodeMCU：DHT11 + 光敏电阻
+    │  HTTP POST :8766/sensor
+    └─ 服务器保存最新读数，并加入 LLM 上下文
 ```
 
-## 关于两个 USB-C 口
+## 引脚与硬件
 
-ESP32-S3 开发板有两个 USB-C 口：
+### ESP32-S3 主控
 
-- **USB 口**：ESP32-S3 原生 USB，电脑直接识别，无需驱动；本项目使用这个口，并在 Arduino IDE 中把 `USB CDC On Boot` 设为 `Enabled`。
-- **UART 口**：板载 CH340 / CP210x USB 转串口。如果设备管理器出现带黄色感叹号的 `USB Serial` 或 `CH340`，说明插到了 UART 口且驱动未安装。可以换回 USB 口，或者安装 CH340 驱动后使用 UART 口（此时关闭 USB CDC On Boot）。
+| 模块 | 信号 | ESP32-S3 引脚 |
+|---|---|---|
+| ST7789 TFT | SCK | GPIO12 |
+| ST7789 TFT | SDA/MOSI | GPIO11 |
+| ST7789 TFT | RES | GPIO9 |
+| ST7789 TFT | DC | GPIO8 |
+| ST7789 TFT | BLK | 3V3（背光常亮） |
+| ST7789 TFT | CS | 模块内部接地，代码 `TFT_CS=-1` |
+| INMP441 麦克风 | SCK | GPIO14 |
+| INMP441 麦克风 | WS | GPIO15 |
+| INMP441 麦克风 | SD | GPIO16 |
+| INMP441 麦克风 | L/R | GND，VDD 接 3V3 |
+| BOOT 按钮 | 板载 | GPIO0，低有效 |
+| MAX98357A（暂未使用） | LRC / BCLK / DIN | GPIO4 / GPIO5 / GPIO7 |
+| MAX98357A（暂未使用） | VIN / GND / SD | 5V / GND / 3.3V，GAIN 悬空 |
 
-如果 COM 口消失，先确认插的是哪个口、线是否支持数据传输，再检查设备管理器。
+注意：
 
-## 目录结构
+- TFT 必须使用 **SPI_MODE3**，否则可能背光亮但黑屏。
+- ESP32-S3 没有 GPIO22～25，请勿直接套用经典 ESP32 的 IO22 / IO25 / IO26 接法。
+- 当前固件 `PC_SPEAKER_ONLY=1`，**不初始化 MAX98357A 播放**，声音由电脑输出。外接功放/喇叭的硬件问题尚未解决。
+
+### ESP8266 NodeMCU 传感器节点
+
+| 模块 | 信号 | NodeMCU 引脚 |
+|---|---|---|
+| DHT11 | DATA | D2 / GPIO4 |
+| DHT11 | VCC / GND | 3V3 / G |
+| 光敏电阻模块 | AO / SIG | A0 |
+| 光敏电阻模块 | VCC / GND | 3V3 / G |
+
+- ESP8266 只有 **A0** 是模拟输入；光敏信号不要接 D0（D0 是 GPIO16，只能数字输入）。
+- DHT11 数据线若为裸 4 脚元件，需要 10kΩ 上拉；常见 3 脚模块通常自带上拉。
+- 光敏读数 `light_raw` 是 0–1023 原始值，**数值越小越亮**。当前相对分档：≤20 明亮、21–45 一般、46–200 偏暗、>200 很暗；不是照度计。
+
+## 目录
 
 ```text
-esp32-xiaozhi-robot/
-├─ README.md
-├─ CHANGELOG.md
-├─ docs/
-│  ├─ ESP32智能AI语音机器人-项目框架.docx
-│  └─ ESP32智能AI语音机器人-项目框架.pdf
-├─ firmware/
-│  ├─ 01_bringup_test/
-│  │  └─ 01_bringup_test.ino
-│  └─ 02_tft_test/
-│     └─ 02_tft_test.ino
-└─ hardware/
-   ├─ README.md
-   ├─ kit_photo.jpg
-   └─ tft_gmt130.jpg
+firmware/
+  step1_amp_beep/              I2S 功放三声短音测试
+  step1b_audio_mute_test/      三声后关闭 I2S 的诊断版本
+  step1c_din_gpio7/             DIN 改到 GPIO7 的诊断版本
+  step1d_bclk_lrc_swap/         BCLK/LRC 对调的诊断版本
+  step2_wifi/                  Wi-Fi 联网测试
+  step3_ws_audio/              WebSocket 接收音频测试
+  step4_tft_face/              TFT 表情测试
+  step5_state_machine/         按键状态机演示
+  step6_mic_vu/                INMP441 麦克风音量测试
+  step7_mic_vad/               麦克风 VAD 测试
+  step8_online_voice/          ★ 当前主固件（ESP32-S3），含 secrets.example.h
+  step10_sensor_node/          ★ 当前传感器节点固件（ESP8266），含 secrets.example.h
+server/
+  server_ai.py                 ★ 主服务器：ASR + LLM + TTS + 电脑播放 + 传感器 HTTP
+  sapi_tts.ps1                 SAPI Huihui 回退 TTS 脚本
+  requirements.txt             Python 依赖
+  download_model.py            下载 faster-whisper small
+  start_ai.bat                 启动服务器（Windows）
+  .env.example                 DeepSeek API Key 环境变量模板
+  audio/.gitkeep               本地音频输出目录
+hardware/                      硬件说明与实物照片
+docs/                          最早期项目框架（部分硬件规划已过时）
 ```
+
+`firmware/` 下的 `01_bringup_test`、`02_tft_test` 和 `docs/` 是早期里程碑资料，后面引脚与方案已变更；当前以本 README 和带 `step` 前缀的代码为准。
 
 ## 快速开始
 
-### 1. 板级点亮测试
+### 1. 电脑服务器（Windows 10/11）
 
-打开：
-
-```text
-firmware/01_bringup_test/01_bringup_test.ino
+```powershell
+cd server
+python -m pip install -r requirements.txt
+copy .env.example .env
+# 编辑 .env，把 DEEPSEEK_API_KEY 替换为你的 DeepSeek API Key
+python download_model.py
+python server_ai.py
 ```
 
-选择 `ESP32S3 Dev Module` 和正确的端口，上传后打开 Serial Monitor（115200），按一下开发板 EN 键。正常输出类似：
+也可以双击 `server\start_ai.bat` 启动。启动后：
+
+- WebSocket：`ws://电脑局域网IP:8765/ws`
+- 传感器上报/查询：`http://电脑局域网IP:8766/sensor`
+
+`server_ai.py` 需要 Windows 中文 OneCore 语音。默认音色在 `server_ai.py` 的 `TTS_VOICE` 设置；本机可使用 `Yaoyao`、`Kangkang`、`Huihui`。无 OneCore 时回退到系统 SAPI 的 Huihui Desktop。
+
+服务器第一次生成/下载的模型保存在 `server/models/faster-whisper-small/`，该目录和 `.env` 已被 `.gitignore` 排除。
+
+### 2. ESP32-S3 主固件
+
+Arduino IDE 2.x，开发板选择 `ESP32S3 Dev Module`，核心 `esp32:esp32 4.0.0-cn`。FQBN：
 
 ```text
-chip=ESP32-S3 flash=...
-wifi=...
+esp32:esp32:esp32s3:FlashSize=16M,PSRAM=opi
 ```
 
-### 2. TFT 显示测试
+Arduino 库：Adafruit GFX、Adafruit ST7735 and ST7789、WebSockets（Markus Sattler）、ArduinoJson。
 
-按 [hardware/README.md](hardware/README.md) 接好 GMT130 TFT：
+```powershell
+cd firmware\step8_online_voice
+copy secrets.example.h secrets.h    # 填入自己的 Wi-Fi 名称/密码
+```
+
+把 `step8_online_voice.ino` 中的 `SERVER_HOST` 改成电脑的局域网 IP（当前为 `172.22.153.107`），上传到 ESP32-S3。
+
+### 3. ESP8266 传感器节点
+
+Arduino IDE 开发板选择 `NodeMCU 1.0 (ESP-12E Module)`，核心 `esp8266:esp8266 3.1.2`（需在开发板管理器添加 esp8266 索引）。FQBN：
 
 ```text
-GND -> GND
-VCC -> 3V3
-SCK -> GPIO12
-SDA -> GPIO11
-RES -> GPIO9
-DC  -> GPIO8
-BLK -> 3V3
+esp8266:esp8266:nodemcuv2
 ```
 
-打开：
+Arduino 库：DHT sensor library（Adafruit）与 Adafruit Unified Sensor。
 
-```text
-firmware/02_tft_test/02_tft_test.ino
+```powershell
+cd firmware\step10_sensor_node
+copy secrets.example.h secrets.h
 ```
 
-上传后串口应打印：
+把 `SENSOR_HOST` 改成电脑局域网 IP，然后通过 ESP8266 的串口上传。
 
-```text
-TFT test start
-TFT init done
-```
+## 服务器接口
 
-TFT 显示一个彩色机器人笑脸，下方显示 `XIAOZHI / STANDBY`。
+### 传感器端点
 
-> 目前使用 Adafruit 默认字库，只有英文占位。中文“小智 · 待命”与 6 套表情会在后续步骤用位图或中文字库实现。
+- `POST http://<电脑IP>:8766/sensor`：ESP8266 每 5 秒上报一次，JSON 示例：
 
-## 里程碑
+  ```json
+  {"device_id":"esp8266-dht11","temperature":22.4,"humidity":50.0,"light_raw":32}
+  ```
 
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| M1 硬件点亮 | Arduino IDE、ESP32-S3 支持、串口与 Wi-Fi 扫描 | 已完成 |
-| M2 音频链路 | TFT 表情、MAX9814 采样、MAX98357A 播放 | 进行中 |
-| M3 云端对话 | WebSocket + ASR / LLM / TTS 联调 | 计划中 |
-| M4 交互与表情 | 状态机、唤醒、打断、6 套表情 | 计划中 |
-| M5 整机优化 | 延迟、稳定性、续航、外壳 | 计划中 |
-| M6 验收交付 | 演示、文档、视频、仓库整理 | 计划中 |
+- `GET http://<电脑IP>:8766/sensor`：查看最新值。返回 `temperature`、`humidity`、`light_raw`、`age_seconds`、`stale`、`light_label`。
+- 超过 30 秒没有新上报，服务器会把温湿度/光线视为过期；LLM 上下文会说明数据不可用，不会编造读数。
+- 温湿度会过滤明显异常值（温度或湿度低于 5 等），光敏 `light_raw` 必须在 0–1023。
 
-## 项目文档
+### 语音 WebSocket
 
-- [项目框架 PDF](docs/ESP32智能AI语音机器人-项目框架.pdf)
-- [项目框架 DOCX](docs/ESP32智能AI语音机器人-项目框架.docx)
+ESP32-S3 连接 `ws://<电脑IP>:8765/ws`。设备先发 `hello`；一轮对话依次是 `listen/start` → 640 字节整数倍 PCM binary → `listen/stop` → 服务器 `asr` / `tts start` / PCM / `tts stop` → 设备回执 `tts/done` 或 `tts/interrupted`。
 
-## 更新日志
+## 已知限制
 
-见 [CHANGELOG.md](CHANGELOG.md)。
+- 外接 MAX98357A + 喇叭曾只输出噪声，疑与功放模块/喇叭硬件有关；当前改用电脑扬声器，外接音频输出不作为可用功能。
+- 心率传感器因信号太弱未纳入项目；A0 当前接光敏电阻。不要接 D0 当模拟输入。
+- 光敏电阻只能作相对明暗判断，未校准成 lux。
+- 对话历史只保存在内存中，服务器重启后清空；聊天记录在本地 `chat_log.txt`，已加入 `.gitignore`。
+- 电脑和 ESP32-S3 / ESP8266 必须处于同一个 2.4 GHz 局域网，代码中的 IP 为开发时所用 IP，换网络后需修改。
 
-## 许可证
+## 安全
 
-暂未选择开源许可证。如果后续要公开仓库，请先补充 `LICENSE`。
+仓库不含 Wi-Fi 密码和 DeepSeek API Key。`secrets.h`、`server/.env`、`server/models/`、`server/audio/` 与聊天记录都被忽略；使用同目录的 `.example` 文件自行填写。

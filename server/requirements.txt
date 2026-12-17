@@ -1,0 +1,8 @@
+websockets==15.0.1
+faster-whisper==1.2.1
+numpy>=2.0
+requests
+# Windows OneCore TTS (also requires Windows 10/11 with Chinese voices)
+winrt-runtime==4.2.1
+winrt-Windows.Media.SpeechSynthesis==4!10.0.28000.3231
+winrt-Windows.Storage.Streams==4!10.0.28000.3231

@@ -1,10 +1,20 @@
 # 更新日志
 
+## 2026-12-17
+
+- 完成 ESP32-S3 语音链路：INMP441 采集，VAD 断句，TFT 状态表情，BOOT 打断。
+- 服务器加入 faster-whisper 本地识别、DeepSeek 对话、Windows OneCore 中文 TTS（Yaoyao）以及电脑扬声器播放。
+- 将 VAD 阈值设为 1700，低于 1700 持续 2 秒进入 THINK。
+- 加入 ESP8266 传感器节点：DHT11 温湿度和光敏电阻上报到 8766 端口；温湿度和相对光线读数进入对话上下文。
+- 移除心率检测相关代码，A0 改接光敏电阻。
+- 仓库补充 `.env.example`、`secrets.example.h` 和 `.gitignore`，不提交 Wi-Fi 密码、API Key、模型、音频或聊天日志。
+- 更新 README 为当前实际硬件、引脚和使用方法。
+
 ## 2026-12-14
 
 - 建立仓库，整理项目框架、阶段固件与硬件说明。
 - 确认实际主控为 **ESP32-S3**，更新项目框架中的主控、蓝牙版本与引脚分配。
-- 完成 Arduino IDE 2.3.11 + ESP32 core 4.0.0-cn 环境配置。
+- 完成 Arduino IDE + ESP32 core 4.0.0-cn 环境配置。
 - 通过串口打印芯片信息与 2.4 GHz Wi-Fi 扫描测试（M1 完成）。
 - 确认实际显示模块为 **GMT130-V1.0 1.3" 240×240 IPS TFT（ST7789，SPI）**，替换原 OLED 方案。
 - 增加 TFT 测试固件（M2 进行中），更新接线说明与项目框架。
