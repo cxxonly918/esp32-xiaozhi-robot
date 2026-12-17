@@ -63,6 +63,13 @@ PORT = 8765
 WS_PATH = "/ws"
 SENSOR_HTTP_PORT = 8766
 SENSOR_STALE_SECONDS = 30
+VERBOSE_LOGS = os.environ.get("XIAOZHI_VERBOSE_LOGS", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+SENSOR_LOG_INTERVAL_SECONDS = 30
 LIGHT_BRIGHT_MAX = 20       # light_raw 越小越亮
 LIGHT_NORMAL_MAX = 45
 LIGHT_DIM_MAX = 200
@@ -106,6 +113,7 @@ _sensor_state: dict[str, object] = {
     "light_raw": None,
 }
 _sensor_httpd: ThreadingHTTPServer | None = None
+_last_sensor_log_at = 0.0
 
 
 def log(message: str) -> None:
@@ -549,7 +557,9 @@ class SensorHTTPHandler(BaseHTTPRequestHandler):
     server_version = "XiaozhiSensorHTTP/1.0"
 
     def log_message(self, fmt: str, *args: object) -> None:
-        log(f"[传感器HTTP] {self.client_address[0]} {fmt % args}")
+        # 每 5 秒一次的原始 HTTP 访问日志默认不打印，避免刷屏。
+        if VERBOSE_LOGS:
+            log(f"[传感器HTTP] {self.client_address[0]} {fmt % args}")
 
     def send_json(self, status: int, payload: dict[str, object]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -600,6 +610,7 @@ class SensorHTTPHandler(BaseHTTPRequestHandler):
                     raise ValueError("light_raw outside plausible range")
             device_id = str(data.get("device_id") or "esp8266-dht11")[:64]
         except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            log(f"[传感器] 丢弃无效上报：{exc}")
             self.send_json(400, {"ok": False, "error": str(exc)})
             return
 
@@ -624,10 +635,16 @@ class SensorHTTPHandler(BaseHTTPRequestHandler):
                 if light_raw is None
                 else f"，光敏 light_raw={light_raw:.0f}"
             )
-        log(
-            f"[传感器] 收到 {device_id} 上报："
-            f"温度 {temperature:.1f}℃，湿度 {humidity:.1f}%RH{light_text}"
-        )
+        global _last_sensor_log_at
+        if (
+            VERBOSE_LOGS
+            or now - _last_sensor_log_at >= SENSOR_LOG_INTERVAL_SECONDS
+        ):
+            _last_sensor_log_at = now
+            log(
+                f"[传感器] 收到 {device_id} 上报："
+                f"温度 {temperature:.1f}℃，湿度 {humidity:.1f}%RH{light_text}"
+            )
         self.send_json(200, {"ok": True})
 
 
@@ -649,7 +666,10 @@ async def handle_turn(
 ) -> None:
     """一轮完整对话：ASR -> DeepSeek -> TTS -> 下发。"""
     save_upload(audio_pcm)
-    log(f"收到录音 {len(audio_pcm)} 字节，约 {len(audio_pcm) / BYTES_PER_SECOND:.2f} 秒，已保存：last_upload.wav")
+    log(
+        f"[录音] {len(audio_pcm)} 字节 / "
+        f"{len(audio_pcm) / BYTES_PER_SECOND:.2f} 秒（last_upload.wav 已保存）"
+    )
 
     t_start = time.perf_counter()
     try:
@@ -819,7 +839,7 @@ async def handle_connection(websocket: ServerConnection) -> None:
                     log(f"忽略未处于录音状态的二进制帧（{len(message)} 字节）")
                     continue
                 recording.extend(message)
-                if len(recording) - logged_bytes >= 32000:
+                if VERBOSE_LOGS and len(recording) - logged_bytes >= 32000:
                     logged_bytes = len(recording)
                     log(f"已收到录音 {len(recording)} 字节...")
                 if len(recording) > MAX_RECORD_BYTES:
@@ -852,12 +872,17 @@ async def main() -> int:
         log(f"传感器 HTTP 端口 {SENSOR_HTTP_PORT} 启动失败：{exc}")
         return 1
 
-    log("=== 小智 · Step 9 AI 语音服务器 ===")
+    log("=== 小智 · AI 语音服务器 ===")
     log(f"ESP32 连接地址：ws://{lan_ip}:{PORT}{WS_PATH}")
     log(f"ESP8266 传感器上报：POST http://{lan_ip}:{SENSOR_HTTP_PORT}/sensor")
     log(f"浏览器查看最新传感器数据：http://{lan_ip}:{SENSOR_HTTP_PORT}/sensor")
     log(f"语音识别：本机 faster-whisper small | LLM：DeepSeek {DEEPSEEK_MODEL}（非思考） | TTS：Windows OneCore {TTS_VOICE}（回退 SAPI）")
     log("电脑扬声器播放：已启用（回复会同时由这台电脑的默认音频设备播放）")
+    log(
+        f"日志模式：{'详细' if VERBOSE_LOGS else '精简'}"
+        f"（传感器终端摘要每 {SENSOR_LOG_INTERVAL_SECONDS}s 一条；"
+        "实时数据请 GET /sensor；XIAOZHI_VERBOSE_LOGS=1 可看全部记录）"
+    )
     log("对话文本会同时写入 server/chat_log.txt，回复音频保留在 audio/last_reply.wav。")
     log("请保持这个窗口打开。")
 
