@@ -48,7 +48,8 @@
 - MAX98357A 如需试验，VIN 用 5V，并在 5V 入口附近并 1000µF 电解电容。
 - 不要把 5V 直接接到 ESP32-S3 的 GPIO 或 3V3 引脚。
 
-## 早期资料
+## 相关文档
 
-- [项目框架 PDF](../docs/ESP32智能AI语音机器人-项目框架.pdf) / [DOCX](../docs/ESP32智能AI语音机器人-项目框架.docx)
-- 这两份是最初的框架文档，其中部分器件/引脚规划已被当前实现替换；以根目录 [README](../README.md) 为准。
+- [根目录 README](../README.md)
+- [架构说明](../docs/ARCHITECTURE.md)
+- [验证记录](../docs/TESTING.md)

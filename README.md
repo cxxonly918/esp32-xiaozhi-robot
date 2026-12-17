@@ -76,9 +76,6 @@ ESP8266 NodeMCU：DHT11 + 光敏电阻
 ```text
 firmware/
   step1_amp_beep/              I2S 功放三声短音测试
-  step1b_audio_mute_test/      三声后关闭 I2S 的诊断版本
-  step1c_din_gpio7/             DIN 改到 GPIO7 的诊断版本
-  step1d_bclk_lrc_swap/         BCLK/LRC 对调的诊断版本
   step2_wifi/                  Wi-Fi 联网测试
   step3_ws_audio/              WebSocket 接收音频测试
   step4_tft_face/              TFT 表情测试
@@ -96,10 +93,10 @@ server/
   .env.example                 DeepSeek API Key 环境变量模板
   audio/.gitkeep               本地音频输出目录
 hardware/                      硬件说明与实物照片
-docs/                          最早期项目框架（部分硬件规划已过时）
+docs/                          架构、接口、验证记录与运行日志示例
 ```
 
-`firmware/` 下的 `01_bringup_test`、`02_tft_test` 和 `docs/` 是早期里程碑资料，后面引脚与方案已变更；当前以本 README 和带 `step` 前缀的代码为准。
+文档索引：[架构说明](docs/ARCHITECTURE.md) · [接口说明](docs/API.md) · [验证记录](docs/TESTING.md) · [运行日志示例](docs/RUNTIME_LOG_SAMPLE.md)
 
 ## 快速开始
 
@@ -174,6 +171,14 @@ copy secrets.example.h secrets.h
 ### 语音 WebSocket
 
 ESP32-S3 连接 `ws://<电脑IP>:8765/ws`。设备先发 `hello`；一轮对话依次是 `listen/start` → 640 字节整数倍 PCM binary → `listen/stop` → 服务器 `asr` / `tts start` / PCM / `tts stop` → 设备回执 `tts/done` 或 `tts/interrupted`。
+
+完整帧格式见 [docs/API.md](docs/API.md)。
+
+## 日志
+
+- 终端输出以 `[ASR]`、`[传感器]`、`[传感器上下文]`、`[小智]`、`TTS 已发送`、`ESP32 回执` 等标签组织，并带时间戳。
+- ESP8266 每 5 秒上报但终端默认每 30 秒汇总一条，避免刷屏；`XIAOZHI_VERBOSE_LOGS=1` 可显示每次上报与 HTTP 请求。
+- 完整日志示例与字段说明见 [docs/RUNTIME_LOG_SAMPLE.md](docs/RUNTIME_LOG_SAMPLE.md)。
 
 ## 已知限制
 
