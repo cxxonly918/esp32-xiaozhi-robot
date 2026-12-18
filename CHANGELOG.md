@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2026-12-18
+
+- 新增本地长期记忆：用户名字、用户偏好保存在 `server/memory.json`，服务器启动时自动加载，每轮作为 system 消息加入 DeepSeek 上下文。
+- 支持“记住，我叫……”“记住，我喜欢……”“以后叫我……”等语音指令，立即写盘；普通问句不会误记，重复偏好自动去重。
+- 新增 `memory_store.py`、`memory.example.json`、`docs/MEMORY.md` 和 9 个 `unittest` 用例；GitHub Actions 加入单元测试。
+- `server/memory.json` 加入 `.gitignore`，个人资料不进入仓库。
+
 ## 2026-12-17
 
 - 完成 ESP32-S3 语音链路：INMP441 采集，VAD 断句，TFT 状态表情，BOOT 打断。

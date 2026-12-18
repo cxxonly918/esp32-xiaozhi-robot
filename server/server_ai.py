@@ -38,6 +38,8 @@ from pathlib import Path
 import numpy as np
 import requests
 
+from memory_store import MemoryStore
+
 try:
     from websockets.asyncio.server import ServerConnection, serve
     from websockets.exceptions import ConnectionClosed
@@ -57,6 +59,7 @@ TTS_SCRIPT = BASE_DIR / "sapi_tts.ps1"
 UPLOAD_WAV = AUDIO_DIR / "last_upload.wav"
 REPLY_WAV = AUDIO_DIR / "last_reply.wav"
 CHAT_LOG = BASE_DIR / "chat_log.txt"
+MEMORY_FILE = BASE_DIR / "memory.json"
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
 PORT = 8765
@@ -92,10 +95,11 @@ PC_PLAYBACK_ENABLED = True
 TTS_VOICE = "Yaoyao"  # Windows OneCore: Kangkang(男) / Yaoyao(女) / Huihui(女)
 
 SYSTEM_PROMPT = (
-    "你是桌面 AI 语音机器人“小智”，正在用中文和用户语音聊天。"
+    "你是一个运行在 ESP32 上的桌面 AI 语音机器人，正在用中文和用户语音聊天。"
     "请用自然、友好、口语化的简体中文回答；每次最多两句话，"
     "总字数尽量不超过 30 个汉字。不要用 Markdown、列表、表情符号，"
     "也不要提到你是语言模型。不知道的事情就简短地说不知道。"
+    "名字、用户资料和偏好以本轮系统消息里的“长期记忆”为准；"
     "如果系统消息提供了本轮最新传感器读数，必须以它为准；"
     "历史对话里旧的“没数据、离线、没更新”说法已经过时，不要照抄。"
 )
@@ -104,6 +108,7 @@ SYSTEM_PROMPT = (
 _asr_model = None
 _asr_lock = asyncio.Lock()
 _histories: dict[str, list[dict[str, str]]] = {}
+_memory: MemoryStore | None = None
 _sensor_lock = threading.Lock()
 _sensor_state: dict[str, object] = {
     "device_id": None,
@@ -282,9 +287,13 @@ def call_deepseek(
     history: list[dict[str, str]],
     user_text: str,
     sensor_context: str = "",
+    memory_context: str = "",
 ) -> str:
     messages: list[dict[str, str]] = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages.extend(history[-HISTORY_MAX_MESSAGES:])
+    if memory_context:
+        # 每次实时读取内存快照；语音指令更新后下一轮立即生效。
+        messages.append({"role": "system", "content": memory_context})
     if sensor_context:
         # 放在历史对话之后，避免模型的回答被历史里的“传感器离线”旧话术带偏。
         messages.append(
@@ -686,16 +695,27 @@ async def handle_turn(
     if not is_meaningful_text(user_text):
         reply_text = "我没听清，请再说一遍。"
     else:
-        sensor_context = sensor_context_text()
-        log(f"[传感器上下文] {sensor_context}")
-        try:
-            reply_text = await asyncio.to_thread(
-                call_deepseek, api_key, history, user_text, sensor_context
-            )
-        except Exception as exc:
-            log(f"DeepSeek 失败：{str(exc)[:500]}")
-            await send_error(websocket, "deepseek failed")
-            return
+        memory_reply = _memory.apply_command(user_text) if _memory is not None else None
+        if memory_reply is not None:
+            reply_text = memory_reply
+            log(f"[长期记忆] {memory_reply}")
+        else:
+            sensor_context = sensor_context_text()
+            memory_context = _memory.prompt_context() if _memory is not None else ""
+            log(f"[传感器上下文] {sensor_context}")
+            try:
+                reply_text = await asyncio.to_thread(
+                    call_deepseek,
+                    api_key,
+                    history,
+                    user_text,
+                    sensor_context,
+                    memory_context,
+                )
+            except Exception as exc:
+                log(f"DeepSeek 失败：{str(exc)[:500]}")
+                await send_error(websocket, "deepseek failed")
+                return
         history.append({"role": "user", "content": user_text})
         history.append({"role": "assistant", "content": reply_text})
         if len(history) > HISTORY_MAX_MESSAGES:
@@ -851,6 +871,7 @@ async def handle_connection(websocket: ServerConnection) -> None:
 
 
 async def main() -> int:
+    global _memory
     api_key = load_api_key()
     if not api_key:
         log("=== 小智 AI 服务器未启动：缺少 DeepSeek API Key ===")
@@ -858,6 +879,18 @@ async def main() -> int:
         log("Key 申请：https://platform.deepseek.com/api_keys")
         return 1
     log("已读取 DeepSeek API Key（内容不显示）。")
+
+    _memory = MemoryStore(MEMORY_FILE)
+    if _memory.load_error:
+        log(f"长期记忆读取失败：{_memory.load_error}")
+        log("将暂时使用默认空白记忆；原文件不会被覆盖，请检查 server/memory.json。")
+    else:
+        memory_summary = _memory.summary()
+        log(
+            f"长期记忆已加载：{MEMORY_FILE.name}"
+            f"（用户名字{'已记录' if memory_summary['user_name_set'] else '未记录'}，"
+            f"用户偏好 {memory_summary['user_preferences']} 条）"
+        )
 
     try:
         load_asr_model()

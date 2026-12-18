@@ -13,7 +13,8 @@
 - TFT（ST7789 240×240）显示状态表情、监听音量条与 RAW 数值
 - ESP8266 NodeMCU：DHT11 温湿度 + 光敏电阻，每 5 秒通过 HTTP 上报到电脑
 - 服务器把最新温湿度、光线读数作为上下文交给 LLM，可随问随答
-- 对话由 DeepSeek 生成；心率检测相关代码已移除
+- **本地长期记忆**：名字和偏好保存在 `server/memory.json`，服务器重启后自动载入并加入 DeepSeek 上下文；说“记住，我叫……”或“记住，我喜欢……”会立即写盘
+- 普通对话由 DeepSeek 生成；心率检测相关代码已移除
 
 ## 系统结构
 
@@ -86,6 +87,9 @@ firmware/
   step10_sensor_node/          ★ 当前传感器节点固件（ESP8266），含 secrets.example.h
 server/
   server_ai.py                 ★ 主服务器：ASR + LLM + TTS + 电脑播放 + 传感器 HTTP
+  memory_store.py              本地长期记忆：memory.json 读写与“记住……”指令解析
+  memory.example.json          长期记忆结构模板（复制为 memory.json）
+  tests/test_memory_store.py   长期记忆单元测试
   sapi_tts.ps1                 SAPI Huihui 回退 TTS 脚本
   requirements.txt             Python 依赖
   download_model.py            下载 faster-whisper small
@@ -96,7 +100,7 @@ hardware/                      硬件说明与实物照片
 docs/                          架构、接口、验证记录与运行日志示例
 ```
 
-文档索引：[架构说明](docs/ARCHITECTURE.md) · [接口说明](docs/API.md) · [验证记录](docs/TESTING.md) · [运行日志示例](docs/RUNTIME_LOG_SAMPLE.md)
+文档索引：[架构说明](docs/ARCHITECTURE.md) · [接口说明](docs/API.md) · [长期记忆](docs/MEMORY.md) · [验证记录](docs/TESTING.md) · [运行日志示例](docs/RUNTIME_LOG_SAMPLE.md)
 
 ## 快速开始
 
@@ -119,6 +123,8 @@ python server_ai.py
 `server_ai.py` 需要 Windows 中文 OneCore 语音。默认音色在 `server_ai.py` 的 `TTS_VOICE` 设置；本机可使用 `Yaoyao`、`Kangkang`、`Huihui`。无 OneCore 时回退到系统 SAPI 的 Huihui Desktop。
 
 服务器第一次生成/下载的模型保存在 `server/models/faster-whisper-small/`，该目录和 `.env` 已被 `.gitignore` 排除。
+
+长期记忆默认保存在 `server/memory.json`。首次运行会自动生成模板；也可以先 `copy memory.example.json memory.json` 再手动填写。该文件同样被 `.gitignore` 排除。
 
 ### 2. ESP32-S3 主固件
 
@@ -174,6 +180,17 @@ ESP32-S3 连接 `ws://<电脑IP>:8765/ws`。设备先发 `hello`；一轮对话�
 
 完整帧格式见 [docs/API.md](docs/API.md)。
 
+## 长期记忆
+
+说一句 **“记住，我叫小明”** 或 **“记住，我喜欢喝无糖可乐”**，服务器会直接写入本地 `server/memory.json` 并语音确认；重启服务器后仍会记住。
+
+- 支持：名字（“记住，我叫……”“以后叫我……”）、偏好（“记住，我喜欢……”“记住，我的偏好是……”）。
+- 每轮调用 DeepSeek 时，当前名字/偏好会作为 system 消息放在历史对话之后。
+- 普通聊天和问句不会误存；重复偏好会自动去重。
+- 数据只在本地，不会进入 Git 仓库；手工编辑后重启服务器即可生效。
+
+详细的数据结构、指令和容错说明见 [docs/MEMORY.md](docs/MEMORY.md)。
+
 ## 日志
 
 - 终端输出以 `[ASR]`、`[传感器]`、`[传感器上下文]`、`[小智]`、`TTS 已发送`、`ESP32 回执` 等标签组织，并带时间戳。
@@ -185,9 +202,9 @@ ESP32-S3 连接 `ws://<电脑IP>:8765/ws`。设备先发 `hello`；一轮对话�
 - 外接 MAX98357A + 喇叭曾只输出噪声，疑与功放模块/喇叭硬件有关；当前改用电脑扬声器，外接音频输出不作为可用功能。
 - 心率传感器因信号太弱未纳入项目；A0 当前接光敏电阻。不要接 D0 当模拟输入。
 - 光敏电阻只能作相对明暗判断，未校准成 lux。
-- 对话历史只保存在内存中，服务器重启后清空；聊天记录在本地 `chat_log.txt`，已加入 `.gitignore`。
+- 最近的对话历史只在内存中，服务器重启后清空；但在 `server/memory.json` 中保存的名字和偏好会保留。聊天记录在本地 `chat_log.txt`，已加入 `.gitignore`。
 - 电脑和 ESP32-S3 / ESP8266 必须处于同一个 2.4 GHz 局域网，代码中的 IP 为开发时所用 IP，换网络后需修改。
 
 ## 安全
 
-仓库不含 Wi-Fi 密码和 DeepSeek API Key。`secrets.h`、`server/.env`、`server/models/`、`server/audio/` 与聊天记录都被忽略；使用同目录的 `.example` 文件自行填写。
+仓库不含 Wi-Fi 密码和 DeepSeek API Key。`secrets.h`、`server/.env`、`server/models/`、`server/audio/`、`server/memory.json` 与聊天记录都被忽略；使用同目录的 `.example` 文件自行填写。

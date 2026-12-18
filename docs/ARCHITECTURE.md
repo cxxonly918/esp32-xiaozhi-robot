@@ -79,10 +79,11 @@ VAD 采用单一阈值 1700 与 2 秒静音窗口，即“音量在 1700 以下�
 
 1. 接收 `hello` 与一段 `listen` 录音（存入 `audio/last_upload.wav`）。
 2. `asyncio.to_thread(transcribe_audio)`：本地 faster-whisper small（CPU int8，8 线程）识别。
-3. `asyncio.to_thread(call_deepseek)`：DeepSeek `deepseek-flash`，关闭 thinking，temperature 0.8，max_tokens 90。
-4. `asyncio.to_thread(synthesize_tts_pcm)`：Windows OneCore 音色（默认 Yaoyao）合成，失败回退 SAPI Huihui Desktop；归一化并加头尾静音，写 `audio/last_reply.wav`。
-5. `send_tts_pcm`：把 PCM 发给 ESP32 用于计时；随后 `start_pc_playback()` 用 `winsound` 在电脑默认音频设备播放同一 WAV。
-6. 设备回 `tts/done` 或 `tts/interrupted`；后者会调用 `stop_pc_playback()`。
+3. 先交给 `MemoryStore.apply_command()` 检查“记住，我叫…… / 记住，我喜欢……”等明确长期记忆指令；命中则直接写盘并回复，不调用 DeepSeek。
+4. `asyncio.to_thread(call_deepseek)`：DeepSeek `deepseek-flash`，关闭 thinking，temperature 0.8，max_tokens 90。
+5. `asyncio.to_thread(synthesize_tts_pcm)`：Windows OneCore 音色（默认 Yaoyao）合成，失败回退 SAPI Huihui Desktop；归一化并加头尾静音，写 `audio/last_reply.wav`。
+6. `send_tts_pcm`：把 PCM 发给 ESP32 用于计时；随后 `start_pc_playback()` 用 `winsound` 在电脑默认音频设备播放同一 WAV。
+7. 设备回 `tts/done` 或 `tts/interrupted`；后者会调用 `stop_pc_playback()`。
 
 ### 传感器上下文
 
@@ -95,6 +96,13 @@ VAD 采用单一阈值 1700 与 2 秒静音窗口，即“音量在 1700 以下�
 ### 对话历史
 
 `_histories` 以 `device_id` 为键，保留最近 20 条消息（约 10 轮）仅在内存中，服务器重启清空。`chat_log.txt` 仅本机保留，已被 `.gitignore` 排除。
+
+### 长期记忆
+
+- `server/memory_store.py` 把用户名字、用户偏好和助手资料保存在本机 `server/memory.json`；文件不存在时自动创建，解析失败时保留原文件并回退到默认值。
+- 启动时 `main()` 创建 `MemoryStore` 并读取文件；每轮调用 DeepSeek 前，把 `prompt_context()` 作为 system 消息插入到历史对话之后（传感器上下文之前）。
+- 识别到“记住……”指令时在 ASR 后直接写盘并回复，下一轮立即生效；外部手工编辑文件后需重启服务器。
+- 该文件属于本地个人数据，已加入 `.gitignore`；详细字段和指令见 [MEMORY.md](MEMORY.md)。
 
 ## ESP8266 传感器节点
 

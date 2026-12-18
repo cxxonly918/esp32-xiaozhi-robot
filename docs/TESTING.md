@@ -16,6 +16,12 @@
 | 温湿度随问随答 | 服务器把最新温湿度加入 LLM system 上下文 | 通过（曾回答室内温度约 25.8℃） |
 | 光敏电阻采集 | A0 原始值：无遮挡约 5，手遮住约 70；服务器标签由“明亮”变“偏暗” | 通过（读数与方向） |
 
+## 自动化测试
+
+- `server/tests/test_memory_store.py`：9 个 `unittest` 用例，覆盖名字/偏好的多种说法、问句不误记、重复去重、重启后从 `memory.json` 重新加载、损坏文件不覆盖、助手资料与用户偏好分离。
+- 运行：`python -m unittest discover -s server/tests -v`，结果 `OK`。
+- GitHub Actions 的 `repository checks` 同时执行 Python 语法检查和上述单元测试。
+
 ## 参数配置（待实机回归可再验一次）
 
 - VAD：阈值 1700，低于 1700 持续 2000ms → THINK；8s 无语音 → IDLE；最长 15s。
@@ -35,10 +41,13 @@
 # 1. Python 语法检查
 python -m py_compile server/server_ai.py server/download_model.py
 
-# 2. 启动服务器后查询传感器
+# 2. 长期记忆与持久化单元测试
+python -m unittest discover -s server/tests -v
+
+# 3. 启动服务器后查询传感器
 Invoke-WebRequest http://127.0.0.1:8766/sensor
 
-# 3. 看服务器日志（默认精简）与完整传感器日志
+# 4. 看服务器日志（默认精简）与完整传感器日志
 python server_ai.py
 $env:XIAOZHI_VERBOSE_LOGS = "1"; python server_ai.py
 ```

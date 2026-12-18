@@ -17,3 +17,5 @@ jobs:
           python-version: "3.13"
       - name: Python syntax check
         run: python -m py_compile server/server_ai.py server/download_model.py
+      - name: Memory unit tests
+        run: python -m unittest discover -s server/tests -v
